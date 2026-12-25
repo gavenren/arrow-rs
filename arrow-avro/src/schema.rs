@@ -1251,6 +1251,8 @@ fn wrap_nullable(inner: Value, null_order: Nullability) -> Value {
             }
             Value::Array(union)
         }
+        // "null" is already nullable, and unions cannot contain it twice.
+        other if is_avro_json_null(&other) => other,
         other => match null_order {
             Nullability::NullFirst => Value::Array(vec![null, other]),
             Nullability::NullSecond => Value::Array(vec![other, null]),
@@ -3569,6 +3571,14 @@ mod tests {
             .as_array()
             .expect("nullable primitive should be Avro union array");
         assert_eq!(arr, &expected_types.map(|t| Value::String(t.into())));
+    }
+
+    #[test]
+    fn test_nullable_null_field_is_not_a_union() {
+        let arrow_schema = single_field_schema(ArrowField::new("n", DataType::Null, true));
+        let out = AvroSchema::try_from(&arrow_schema).unwrap();
+        let v: Value = serde_json::from_str(&out.json_string).unwrap();
+        assert_eq!(v["fields"][0]["type"], Value::String("null".into()));
     }
 
     #[test]

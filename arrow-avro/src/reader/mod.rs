@@ -9915,6 +9915,58 @@ mod test {
         assert_eq!(seconds.value(1), 2000);
     }
 
+    #[test]
+    fn test_null_type_in_nested_fields() {
+        let schema = ApacheSchema::parse_str(
+            r#"{"type":"record","name":"Root","fields":[
+                {"name":"items","type":{"type":"array","items":"null"}},
+                {"name":"map","type":{"type":"map","values":"null"}},
+                {"name":"nested","type":{"type":"record","name":"Nested","fields":[
+                    {"name":"nothing","type":"null"},
+                    {"name":"id","type":"int"}
+                ]}}
+            ]}"#,
+        )
+        .unwrap();
+        let mut bytes = Vec::new();
+        {
+            let mut writer = ApacheWriter::new(&schema, &mut bytes).unwrap();
+            writer
+                .append_value(AvroValue::Record(vec![
+                    (
+                        "items".into(),
+                        AvroValue::Array(vec![AvroValue::Null, AvroValue::Null]),
+                    ),
+                    (
+                        "map".into(),
+                        AvroValue::Map([("key".to_string(), AvroValue::Null)].into()),
+                    ),
+                    (
+                        "nested".into(),
+                        AvroValue::Record(vec![
+                            ("nothing".into(), AvroValue::Null),
+                            ("id".into(), AvroValue::Int(7)),
+                        ]),
+                    ),
+                ]))
+                .unwrap();
+            writer.flush().unwrap();
+        }
+
+        let mut reader = ReaderBuilder::new().build(Cursor::new(bytes)).unwrap();
+        let batch = reader.next().unwrap().unwrap();
+        assert_eq!(batch.num_rows(), 1);
+        let items = batch.column(0).as_list::<i32>().value(0);
+        assert_eq!(items.data_type(), &DataType::Null);
+        assert_eq!(items.len(), 2);
+        let map = batch.column(1).as_map();
+        assert_eq!(map.values().data_type(), &DataType::Null);
+        assert_eq!(map.values().len(), 1);
+        let nested = batch.column(2).as_struct();
+        assert_eq!(nested.column(0).data_type(), &DataType::Null);
+        assert_eq!(nested.column(1).as_primitive::<Int32Type>().value(0), 7);
+    }
+
     // Skipper must consume all writer fields, including writer-only ones.
     //
     // The writer schema uses a TypeName::Ref ("Timestamp" referenced in `extra.time`).
